@@ -78,6 +78,7 @@ ApplicationWindow {
     readonly property var commonShortcuts: [
         { keys: "N  P", action: qsTr("Next or previous file") },
         { keys: "Ctrl+M", action: qsTr("Every file in the folder") },
+        { keys: "Home  End  PgUp  PgDn", action: qsTr("Jump around the folder grid") },
         { keys: "Ctrl++  Ctrl+−", action: qsTr("Bigger or smaller tiles") },
         { keys: "Tab", action: qsTr("Show or hide the controls") },
         { keys: "F", action: qsTr("Fullscreen") },

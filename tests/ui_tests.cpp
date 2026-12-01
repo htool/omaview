@@ -597,6 +597,17 @@ private slots:
         // Its keys are the grid's: N doesn't step the file behind it.
         QTest::keyClick(w->window, Qt::Key_N);
         QCOMPARE(w->backend->fileName(), QString("1-harbour.png"));
+        QTest::keyClick(w->window, Qt::Key_End);
+        QCOMPARE(grid->property("currentIndex").toInt(), 3);
+        QTest::keyClick(w->window, Qt::Key_PageUp);
+        QVERIFY(grid->property("currentIndex").toInt() < 3);
+        QTest::keyClick(w->window, Qt::Key_Home);
+        QCOMPARE(grid->property("currentIndex").toInt(), 0);
+        QTest::keyClick(w->window, Qt::Key_PageDown);
+        QVERIFY(grid->property("currentIndex").toInt() > 0);
+        QTest::keyClick(w->window, Qt::Key_Home);
+        QTest::keyClick(w->window, Qt::Key_Right);
+        QCOMPARE(grid->property("currentIndex").toInt(), 1);
         shot(w.get(), "13-grid");
         QTest::keyClick(w->window, Qt::Key_Return);
         QTRY_VERIFY(!w->window->property("gridShown").toBool());

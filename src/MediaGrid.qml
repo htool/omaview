@@ -3,8 +3,9 @@ import QtQuick.Window
 
 // Ctrl+M: every file in the folder as a tile, the one shown picked. The
 // pick follows the pointer as it moves, and the arrows while they're used;
-// Enter or a click opens it, Esc goes back. A picked video flips through ten
-// frames from across it, as a silent preview of the whole thing.
+// PgUp/PgDn jump a window of tiles, Home/End the first and last; Enter or a
+// click opens it, Esc goes back. A picked video flips through ten frames
+// from across it, as a silent preview of the whole thing.
 FocusScope {
     id: grid
     objectName: "grid"
@@ -84,10 +85,17 @@ FocusScope {
         Keys.onEscapePressed: grid.closed()
         Keys.onPressed: event => {
             byKeys = true
+            // A page is the tiles that fit on screen; the grid swallows these
+            // keys so they don't seek or step the file behind it.
+            const page = Math.max(1, Math.floor(height / cellHeight) * columns)
             if (event.key === Qt.Key_Home)
                 currentIndex = 0
             else if (event.key === Qt.Key_End)
                 currentIndex = count - 1
+            else if (event.key === Qt.Key_PageUp)
+                currentIndex = Math.max(0, currentIndex - page)
+            else if (event.key === Qt.Key_PageDown)
+                currentIndex = Math.min(count - 1, currentIndex + page)
             else
                 return
             event.accepted = true
