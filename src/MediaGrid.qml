@@ -7,7 +7,8 @@ import QtQuick.Window
 // Enter or a click opens it, Esc goes back. A picked video flips through ten
 // frames from across it, as a silent preview of the whole thing. As you scroll,
 // a floating month/year fades in at the top right and out again after a short
-// pause, and a scrollbar floats over the tiles while you scroll.
+// pause, a scrollbar floats over the tiles while you scroll, and the wheel
+// coasts to a stop the way a Mac trackpad does.
 FocusScope {
     id: grid
     objectName: "grid"
@@ -53,6 +54,55 @@ FocusScope {
         // A pick made with the keys scrolls into view; one made with the
         // pointer is already there.
         property bool byKeys: false
+        // One continuous momentum scroll: we own the wheel (Flickable's step
+        // scroll is blocked), feed velocity, and integrate every frame — same
+        // motion during the gesture and as it eases out.
+        property real coastVelocity: 0
+        property real coastPeak: 0
+        property bool coastGesture: false
+        property double coastLastMs: 0
+        readonly property real maxContentY: Math.max(0, contentHeight - height)
+        function clampY(y) {
+            return Math.max(0, Math.min(maxContentY, y))
+        }
+        function stopCoast() {
+            coastVelocity = 0
+            coastPeak = 0
+            coastGesture = false
+            coastRelease.stop()
+        }
+        function addCoast(dy, pixel) {
+            // dy > 0 means wheel-up / content moves up (contentY decreases).
+            cancelFlick()
+            const now = Date.now()
+            const dt = coastLastMs > 0 ? Math.max(0.008, Math.min(0.05, (now - coastLastMs) / 1000)) : 0.016
+            coastLastMs = now
+            // Match glide to the gesture: speed from this event, blended so a
+            // small nudge stays mild and a long flick builds real speed.
+            // Touchpad pixel deltas are smaller/faster than wheel notches.
+            let instant = -dy / dt
+            if (pixel)
+                instant *= 1.6
+            coastVelocity = coastVelocity * 0.4 + instant * 0.6
+            coastVelocity = Math.max(-9000, Math.min(9000, coastVelocity))
+            if (Math.abs(coastVelocity) > Math.abs(coastPeak))
+                coastPeak = coastVelocity
+            coastGesture = true
+            coastRelease.restart()
+        }
+        Timer {
+            id: coastRelease
+            // Finger/wheel idle: start free glide. Touchpads slow before lift,
+            // so restore the peak from the slide (wheel notches already pulse).
+            interval: 50
+            onTriggered: {
+                view.coastGesture = false
+                if (Math.abs(view.coastPeak) > 400
+                        && Math.abs(view.coastVelocity) < Math.abs(view.coastPeak) * 0.5)
+                    view.coastVelocity = view.coastPeak * 0.8
+                view.coastPeak = 0
+            }
+        }
         // Month/year of the tiles under the top of the view (Photos-style).
         property string timelineLabel: ""
         function refreshTimeline() {
@@ -72,8 +122,10 @@ FocusScope {
             timeline.pulse()
         }
         onCurrentIndexChanged: {
-            if (byKeys)
+            if (byKeys) {
+                stopCoast()
                 positionViewAtIndex(currentIndex, GridView.Contain)
+            }
             byKeys = false
         }
         onContentYChanged: {
@@ -103,11 +155,35 @@ FocusScope {
         currentIndex: backend.playlistIndex
         cacheBuffer: height * 3
         boundsBehavior: Flickable.StopAtBounds
+        flickDeceleration: 250
+        maximumFlickVelocity: 6000
         keyNavigationEnabled: true
         highlightFollowsCurrentItem: false
         // Attached for scrolling math; reparented onto the grid so Material
         // cannot inset the tiles — the bar floats over the rightmost photos.
         ScrollBar.vertical: scrollBar
+
+        FrameAnimation {
+            running: Math.abs(view.coastVelocity) > 12
+            onTriggered: {
+                const dt = Math.min(0.04, frameTime > 0 ? frameTime : 1 / 60)
+                let y = view.contentY
+                let v = view.coastVelocity
+                y += v * dt
+                if (!view.coastGesture) {
+                    // Free glide after lift/notch.
+                    const halfLife = 0.2 + Math.min(1.1, Math.abs(v) / 3500)
+                    v *= Math.pow(0.5, dt / halfLife)
+                }
+                y = view.clampY(y)
+                view.contentY = y
+                view.coastVelocity = Math.max(-9000, Math.min(9000, v))
+                if (Math.abs(view.coastVelocity) < 25) {
+                    view.coastVelocity = 0
+                }
+            }
+        }
+
         Component.onCompleted: {
             positionViewAtIndex(currentIndex, GridView.Center)
             refreshTimeline()
@@ -122,6 +198,7 @@ FocusScope {
         Keys.onEscapePressed: grid.closed()
         Keys.onPressed: event => {
             byKeys = true
+            stopCoast()
             if (event.key === Qt.Key_Home)
                 currentIndex = 0
             else if (event.key === Qt.Key_End)
@@ -232,6 +309,23 @@ FocusScope {
     }
 
 
+
+    // On top of the GridView so Flickable cannot step-scroll the wheel; clicks
+    // still pass through (NoButton). ScrollBar stays above at z:3.
+    MouseArea {
+        anchors.fill: view
+        z: 2
+        acceptedButtons: Qt.NoButton
+        onWheel: wheel => {
+            const pixel = wheel.pixelDelta.y !== 0 || wheel.pixelDelta.x !== 0
+            const dy = pixel
+                     ? (wheel.pixelDelta.y !== 0 ? wheel.pixelDelta.y : wheel.pixelDelta.x)
+                     : (wheel.angleDelta.y !== 0 ? wheel.angleDelta.y : wheel.angleDelta.x) * 0.45
+            view.addCoast(dy, pixel)
+            wheel.accepted = true
+        }
+    }
+
     ScrollBar {
         id: scrollBar
         objectName: "gridScrollBar"
@@ -276,6 +370,7 @@ FocusScope {
         }
         onPressedChanged: {
             if (pressed) {
+                view.stopCoast()
                 scrollHide.stop()
             } else if (opacity > 0) {
                 scrollHide.restart()
