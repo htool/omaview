@@ -368,6 +368,30 @@ private slots:
         QCOMPARE(cNames, (QStringList{"cover.jpg", "Episode 1.mp4", "episode 2.mkv", "Episode 10.mkv", "song.flac"}));
     }
 
+
+    void monthYearPrefersExifThenCache() {
+        QTemporaryDir dir, state;
+        const QString path = dir.filePath("shot.jpg");
+        QVERIFY(writePhoto(path, QSize(40, 30), 1));
+        // EXIF in writePhoto is 2026-07-14; mtime is "now" — label must use EXIF.
+        Backend::Options options;
+        options.positionsPath = state.filePath("positions.json");
+        options.takenCachePath = state.filePath("taken.json");
+        options.audio = false;
+        options.previews = false;
+        {
+            Backend backend(options);
+            QCOMPARE(backend.monthYearOf(path), QLocale().toString(QDate(2026, 7, 1), "MMMM yyyy"));
+            backend.flush();
+        }
+        QVERIFY(QFileInfo::exists(options.takenCachePath));
+        // A second backend reads the same answer from the cache file without
+        // needing the JPEG again (stamp still matches Positions::key).
+        Backend again(options);
+        QCOMPARE(again.monthYearOf(path), QLocale().toString(QDate(2026, 7, 1), "MMMM yyyy"));
+        QCOMPARE(again.monthYearOf(dir.filePath("missing.jpg")), QString());
+    }
+
     void songsAndPicturesDontMix() {
         QTemporaryDir dir;
         for (const char *name : {"IMG_2.jpg", "IMG_10.HEIC", "IMG_3.mov", "memo.m4a", "scan.pdf", "IMG_1.png"})
