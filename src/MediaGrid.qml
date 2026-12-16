@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Controls
 import QtQuick.Window
 
 // Ctrl+M: every file in the folder as a tile, the one shown picked. The
@@ -6,7 +7,7 @@ import QtQuick.Window
 // Enter or a click opens it, Esc goes back. A picked video flips through ten
 // frames from across it, as a silent preview of the whole thing. As you scroll,
 // a floating month/year fades in at the top right and out again after a short
-// pause.
+// pause, and a scrollbar floats over the tiles while you scroll.
 FocusScope {
     id: grid
     objectName: "grid"
@@ -36,6 +37,8 @@ FocusScope {
         objectName: "gridView"
         anchors.fill: parent
         anchors.margins: gap
+        // No right gutter: tiles run to the window edge so the floating
+        // scrollbar can sit on the photos instead of in empty black.
         anchors.rightMargin: 0
         focus: true
         clip: true
@@ -73,7 +76,10 @@ FocusScope {
                 positionViewAtIndex(currentIndex, GridView.Contain)
             byKeys = false
         }
-        onContentYChanged: refreshTimeline()
+        onContentYChanged: {
+            refreshTimeline()
+            scrollBar.pulse()
+        }
         onCountChanged: Qt.callLater(refreshTimeline)
         onModelChanged: Qt.callLater(refreshTimeline)
         // The pointer picks what it moves over; resting, it leaves the keys'
@@ -99,6 +105,9 @@ FocusScope {
         boundsBehavior: Flickable.StopAtBounds
         keyNavigationEnabled: true
         highlightFollowsCurrentItem: false
+        // Attached for scrolling math; reparented onto the grid so Material
+        // cannot inset the tiles — the bar floats over the rightmost photos.
+        ScrollBar.vertical: scrollBar
         Component.onCompleted: {
             positionViewAtIndex(currentIndex, GridView.Center)
             refreshTimeline()
@@ -220,6 +229,66 @@ FocusScope {
                 onTapped: grid.picked(tile.index)
             }
         }
+    }
+
+
+    ScrollBar {
+        id: scrollBar
+        objectName: "gridScrollBar"
+        parent: grid
+        z: 3
+        anchors.top: view.top
+        anchors.bottom: view.bottom
+        // Over the rightmost tiles (view is flush right), not in a side gutter.
+        anchors.right: view.right
+        anchors.rightMargin: 4 + (view.width - view.columns * view.cellWidth)
+        width: 8
+        padding: 0
+        policy: ScrollBar.AlwaysOn
+        minimumSize: 0.08
+        opacity: 0
+        visible: opacity > 0.01 && view.contentHeight > view.height
+        interactive: visible
+
+        function pulse() {
+            if (view.contentHeight <= view.height) {
+                hide()
+                return
+            }
+            opacity = 1
+            scrollHide.restart()
+        }
+        function hide() {
+            scrollHide.stop()
+            opacity = 0
+        }
+
+        Behavior on opacity {
+            NumberAnimation {
+                duration: 180
+                easing.type: Easing.InOutQuad
+            }
+        }
+        Timer {
+            id: scrollHide
+            interval: 2000
+            onTriggered: scrollBar.opacity = 0
+        }
+        onPressedChanged: {
+            if (pressed) {
+                scrollHide.stop()
+            } else if (opacity > 0) {
+                scrollHide.restart()
+            }
+        }
+        onHoveredChanged: if (hovered) scrollHide.stop(); else if (opacity > 0 && !pressed) scrollHide.restart()
+
+        contentItem: Rectangle {
+            implicitWidth: 10
+            radius: width / 2
+            color: Qt.rgba(1, 1, 1, scrollBar.pressed ? 0.9 : scrollBar.hovered ? 0.78 : 0.65)
+        }
+        background: Item {}
     }
 
     // Floating month/year at the top right while you scroll; fades away
