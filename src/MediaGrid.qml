@@ -56,12 +56,17 @@ FocusScope {
         property bool byKeys: false
         // One continuous momentum scroll: we own the wheel (Flickable's step
         // scroll is blocked), feed velocity, and integrate every frame — same
-        // motion during the gesture and as it eases out.
+        // motion during the gesture and as it eases out. Past the ends, the
+        // grid rubber-bands (Mac touchpad) then springs back. Touchpad slides
+        // keep a peak velocity and glide after lift like wheel notches do.
         property real coastVelocity: 0
         property real coastPeak: 0
         property bool coastGesture: false
         property double coastLastMs: 0
         readonly property real maxContentY: Math.max(0, contentHeight - height)
+        // Soft edge only (was max(48, height*0.35), then 0.07).
+        readonly property real rubberLimit: Math.max(6, height * 0.03)
+        readonly property bool overscrolled: contentY < -0.5 || contentY > maxContentY + 0.5
         function clampY(y) {
             return Math.max(0, Math.min(maxContentY, y))
         }
@@ -70,6 +75,8 @@ FocusScope {
             coastPeak = 0
             coastGesture = false
             coastRelease.stop()
+            if (overscrolled)
+                contentY = clampY(contentY)
         }
         function addCoast(dy, pixel) {
             // dy > 0 means wheel-up / content moves up (contentY decreases).
@@ -154,6 +161,7 @@ FocusScope {
         model: backend.playlist
         currentIndex: backend.playlistIndex
         cacheBuffer: height * 3
+        // Overshoot is ours (wheel/touchpad coast), not Flickable's.
         boundsBehavior: Flickable.StopAtBounds
         flickDeceleration: 250
         maximumFlickVelocity: 6000
@@ -164,21 +172,37 @@ FocusScope {
         ScrollBar.vertical: scrollBar
 
         FrameAnimation {
-            running: Math.abs(view.coastVelocity) > 12
+            // Keep ticking while rubber-banding so the spring can settle.
+            running: Math.abs(view.coastVelocity) > 12 || view.overscrolled
             onTriggered: {
                 const dt = Math.min(0.04, frameTime > 0 ? frameTime : 1 / 60)
+                const maxY = view.maxContentY
                 let y = view.contentY
                 let v = view.coastVelocity
-                y += v * dt
-                if (!view.coastGesture) {
-                    // Free glide after lift/notch.
+                const pastTop = y < 0
+                const pastBottom = y > maxY
+                // Resist motion further past the edge; free motion back in.
+                let dy = v * dt
+                if ((pastTop && dy < 0) || (pastBottom && dy > 0))
+                    dy *= 0.35
+                y += dy
+                if (pastTop || y < 0)
+                    v += -y * 22
+                else if (pastBottom || y > maxY)
+                    v += -(y - maxY) * 22
+                else if (!view.coastGesture) {
+                    // Free glide after lift/notch. Longer than in-gesture so a
+                    // touchpad slide coasts like a wheel flick.
                     const halfLife = 0.2 + Math.min(1.1, Math.abs(v) / 3500)
                     v *= Math.pow(0.5, dt / halfLife)
                 }
-                y = view.clampY(y)
+                if (pastTop || pastBottom || y < 0 || y > maxY)
+                    v *= Math.pow(0.5, dt / 0.06)
+                y = Math.max(-view.rubberLimit, Math.min(maxY + view.rubberLimit, y))
                 view.contentY = y
                 view.coastVelocity = Math.max(-9000, Math.min(9000, v))
-                if (Math.abs(view.coastVelocity) < 25) {
+                if (Math.abs(view.coastVelocity) < 25 && Math.abs(y - view.clampY(y)) < 1.5) {
+                    view.contentY = view.clampY(y)
                     view.coastVelocity = 0
                 }
             }
